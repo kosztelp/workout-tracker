@@ -4,7 +4,8 @@ const { createApp, ref, reactive, computed, watch, onMounted, onUnmounted } = Vu
 const STORAGE_KEY = 'workout-tracker-data';           // edzések (tömb – régi formátummal kompatibilis)
 const SETTINGS_KEY = 'workout-tracker-settings';
 const TEMPLATES_KEY = 'workout-tracker-templates';
-const THEME_KEY = 'workout-tracker-theme';            // külön, hogy a <head> már betöltéskor olvassa
+const THEME_KEY = 'workout-tracker-theme';
+const SYNC_KEY = 'workout-tracker-sync';                // GitHub-szinkron beállításai (a token is) – exportba nem kerül            // külön, hogy a <head> már betöltéskor olvassa
 const DEFAULT_TAGS = ['Mell', 'Váll', 'Tricepsz', 'Bicepsz', 'Hát', 'Láb', 'Has', 'Kardió'];
 const BACKUP_DAYS = 14;
 const DAY = 86400000;
@@ -72,6 +73,38 @@ const normalizeTemplates = data => Array.isArray(data)
     }))
   : [];
 
+// Mentésfájl / GitHub-fájl értelmezése (régi: sima tömb; új: { workouts, templates, tags })
+const parseBackup = raw => {
+  const list = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.workouts) ? raw.workouts : null);
+  if (!list) return null;
+  const obj = !Array.isArray(raw);
+  return {
+    workouts: normalizeWorkouts(list),
+    templates: obj && Array.isArray(raw.templates) ? normalizeTemplates(raw.templates) : null,
+    tags: obj && Array.isArray(raw.tags) ? raw.tags.filter(t => typeof t === 'string') : null
+  };
+};
+
+// Egyszerű tartalom-ujjlenyomat (FNV-1a) – ebből tudjuk, változott-e az adat a legutóbbi szinkron óta
+const hashStr = str => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(16) + ':' + str.length;
+};
+// UTF-8 biztos base64 (a GitHub API base64-ben kéri/adja a fájlt)
+const b64encode = str => {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+};
+const b64decode = b64 => {
+  const bin = atob(String(b64).replace(/\s/g, ''));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+};
+
 const loadJSON = (key, fallback) => {
   const raw = localStorage.getItem(key);
   return raw ? JSON.parse(raw) : fallback;
@@ -130,7 +163,6 @@ createApp({
     const settings = reactive({
       tags: [...DEFAULT_TAGS],
       restSeconds: 90,
-      autoRest: true,
       lastBackup: null,
       backupSnoozeUntil: null
     });
@@ -179,7 +211,6 @@ createApp({
         const s = loadJSON(SETTINGS_KEY, {});
         if (Array.isArray(s.tags) && s.tags.length) settings.tags = s.tags.filter(t => typeof t === 'string');
         if (Number.isFinite(s.restSeconds) && s.restSeconds > 0) settings.restSeconds = s.restSeconds;
-        if (typeof s.autoRest === 'boolean') settings.autoRest = s.autoRest;
         settings.lastBackup = s.lastBackup || null;
         settings.backupSnoozeUntil = s.backupSnoozeUntil || null;
         loaded = true;
@@ -323,7 +354,23 @@ createApp({
     };
 
     // ================== Szerkesztő ==================
-    const openEditor = workout => {
+    // Összecsukott gyakorlatok (csak megjelenítés, az adatba nem kerül bele)
+    const collapsed = reactive(new Set());
+    const isCollapsed = ex => collapsed.has(ex.id);
+    const toggleCollapse = ex => (collapsed.has(ex.id) ? collapsed.delete(ex.id) : collapsed.add(ex.id));
+    const allCollapsed = computed(() => {
+      const exs = editingWorkout.value?.exercises || [];
+      return exs.length > 0 && exs.every(e => collapsed.has(e.id));
+    });
+    const toggleAllCollapsed = () => {
+      const exs = editingWorkout.value.exercises;
+      const close = !allCollapsed.value;
+      exs.forEach(e => (close ? collapsed.add(e.id) : collapsed.delete(e.id)));
+    };
+
+    const openEditor = (workout, collapseFilled = false) => {
+      collapsed.clear();
+      if (collapseFilled) workout.exercises.filter(hasData).forEach(e => collapsed.add(e.id));
       editingWorkout.value = workout;
       editSnapshot.value = JSON.stringify(workout);
       exerciseSearchText.value = '';
@@ -354,7 +401,7 @@ createApp({
       if (tpl) { w.tags = [...tpl.tags]; w.exercises = cloneExercises(tpl.exercises); }
       openEditor(w);
     };
-    const editWorkout = workout => openEditor(JSON.parse(JSON.stringify(workout)));
+    const editWorkout = workout => openEditor(JSON.parse(JSON.stringify(workout)), true);
     const isExisting = computed(() => !!editingWorkout.value && workouts.value.some(w => w.id === editingWorkout.value.id));
     const isDirty = computed(() => !!editingWorkout.value && JSON.stringify(editingWorkout.value) !== editSnapshot.value);
 
@@ -399,6 +446,8 @@ createApp({
       const name = exerciseSearchText.value.trim();
       if (!name) return;
       const existing = allExerciseNames.value.find(n => nameKey(n) === nameKey(name));
+      // a már kitöltött gyakorlatokat összecsukjuk, hogy az új legyen szem előtt
+      editingWorkout.value.exercises.forEach(e => { if (hasData(e)) collapsed.add(e.id); });
       editingWorkout.value.exercises.push({ id: generateId(), name: existing || name, sets: [newSet()] });
       exerciseSearchText.value = '';
       showAutocomplete.value = false;
@@ -417,7 +466,6 @@ createApp({
       const lastSet = exercise.sets[exercise.sets.length - 1];
       const lastPart = lastSet && lastSet.parts[lastSet.parts.length - 1];
       exercise.sets.push(newSet(lastPart ? lastPart.weight : '', lastPart ? lastPart.reps : ''));
-      if (settings.autoRest && lastSet && hasData({ sets: [lastSet] })) startRest();
     };
     const deleteSet = (exercise, setId) => { exercise.sets = exercise.sets.filter(s => s.id !== setId); };
     const addPart = set => {
@@ -617,16 +665,16 @@ createApp({
     const goTo = v => { view.value = v; window.scrollTo(0, 0); };
 
     // ================== Export / Import ==================
+    const dataPayload = () => ({
+      app: 'workout-tracker',
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      workouts: workouts.value,
+      templates: templates.value,
+      tags: settings.tags
+    });
     const exportData = () => {
-      const payload = {
-        app: 'workout-tracker',
-        version: 2,
-        exportedAt: new Date().toISOString(),
-        workouts: workouts.value,
-        templates: templates.value,
-        tags: settings.tags
-      };
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const blob = new Blob([JSON.stringify(dataPayload(), null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -647,21 +695,15 @@ createApp({
       const reader = new FileReader();
       reader.onload = e => {
         try {
-          const raw = JSON.parse(e.target.result);
-          // régi formátum: sima tömb; új: { workouts, templates, tags }
-          const list = Array.isArray(raw) ? raw : (raw && Array.isArray(raw.workouts) ? raw.workouts : null);
-          if (!list) { showToast('Érvénytelen fájlformátum!', 'error'); return; }
-          const normalized = normalizeWorkouts(list);
-          const tpls = !Array.isArray(raw) && Array.isArray(raw.templates) ? normalizeTemplates(raw.templates) : null;
-          const extra = tpls ? ` és ${tpls.length} sablon` : '';
-          if (!confirm(`${normalized.length} edzés${extra} található a fájlban. Felülírod vele a jelenlegi adatokat? Ez nem visszavonható.`)) return;
+          const parsed = parseBackup(JSON.parse(e.target.result));
+          if (!parsed) { showToast('Érvénytelen fájlformátum!', 'error'); return; }
+          const extra = parsed.templates ? ` és ${parsed.templates.length} sablon` : '';
+          if (!confirm(`${parsed.workouts.length} edzés${extra} található a fájlban. Felülírod vele a jelenlegi adatokat? Ez nem visszavonható.`)) return;
           loaded = true;
           loadFailed.value = false;
-          workouts.value = normalized;
-          if (tpls) templates.value = tpls;
-          if (!Array.isArray(raw) && Array.isArray(raw.tags) && raw.tags.length) {
-            settings.tags = [...new Set([...settings.tags, ...raw.tags.filter(t => typeof t === 'string')])];
-          }
+          workouts.value = parsed.workouts;
+          if (parsed.templates) templates.value = parsed.templates;
+          if (parsed.tags && parsed.tags.length) settings.tags = [...new Set([...settings.tags, ...parsed.tags])];
           showToast('Sikeres importálás!');
         } catch (err) {
           showToast('Hiba történt a fájl beolvasásakor.', 'error');
@@ -669,6 +711,191 @@ createApp({
       };
       reader.readAsText(file);
     };
+
+
+    // ================== GitHub szinkron ==================
+    // Az adatok egy (lehetőleg PRIVÁT) GitHub-repó egy JSON-fájljába mentődnek a GitHub API-n keresztül.
+    const sync = reactive({ owner: '', repo: '', path: 'edzesek.json', token: '', auto: true, lastSha: null, lastHash: null, lastSyncAt: null });
+    try { Object.assign(sync, JSON.parse(localStorage.getItem(SYNC_KEY) || '{}')); } catch { /* nincs mentett beállítás */ }
+    watch(sync, v => { try { localStorage.setItem(SYNC_KEY, JSON.stringify(v)); } catch {} }, { deep: true });
+
+    const syncState = ref('idle');     // 'idle' | 'busy' | 'ok' | 'error'
+    const syncError = ref('');
+    const syncConfigured = computed(() => !!(sync.owner.trim() && sync.repo.trim() && sync.path.trim() && sync.token.trim()));
+    const dataHash = computed(() => hashStr(JSON.stringify([workouts.value, templates.value, settings.tags])));
+    const syncDirty = computed(() => dataHash.value !== sync.lastHash);
+
+    const ghBase = () => `https://api.github.com/repos/${encodeURIComponent(sync.owner.trim())}/${encodeURIComponent(sync.repo.trim())}`;
+    const ghFileUrl = () => `${ghBase()}/contents/${sync.path.trim().replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/')}`;
+    const ghHeaders = (extra = {}) => ({
+      Authorization: `Bearer ${sync.token.trim()}`,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      ...extra
+    });
+    const ghError = async (res, what) => {
+      let msg = '';
+      try { msg = (await res.json()).message || ''; } catch {}
+      const e = new Error(
+        res.status === 401 ? 'Érvénytelen vagy lejárt token.' :
+        res.status === 403 ? 'A tokennek nincs joga ehhez a repóhoz (Contents: Read and write kell).' :
+        res.status === 404 ? 'Nem található a repó, vagy a token nem fér hozzá.' :
+        `GitHub hiba (${res.status}${what ? ', ' + what : ''})${msg ? ': ' + msg : ''}`);
+      e.status = res.status;
+      return e;
+    };
+    const ghGet = async () => {
+      const res = await fetch(ghFileUrl(), { headers: ghHeaders(), cache: 'no-store' });
+      if (res.status === 404) {
+        // a fájl még nem létezik – de a repó elérhető?
+        const repo = await fetch(ghBase(), { headers: ghHeaders(), cache: 'no-store' });
+        if (!repo.ok) throw await ghError(repo, 'repó');
+        return null;
+      }
+      if (!res.ok) throw await ghError(res, 'letöltés');
+      const meta = await res.json();
+      if (Array.isArray(meta) || meta.type !== 'file') throw new Error('A megadott útvonal nem fájl.');
+      let text;
+      if (meta.content) text = b64decode(meta.content);
+      else {   // 1 MB fölött a GitHub nem küldi a tartalmat – ilyenkor nyersen kérjük le
+        const raw = await fetch(ghFileUrl(), { headers: ghHeaders({ Accept: 'application/vnd.github.raw+json' }), cache: 'no-store' });
+        if (!raw.ok) throw await ghError(raw, 'letöltés');
+        text = await raw.text();
+      }
+      let data;
+      try { data = JSON.parse(text); } catch { throw new Error('A GitHubon lévő fájl nem érvényes JSON.'); }
+      const parsed = parseBackup(data);
+      if (!parsed) throw new Error('A GitHubon lévő fájl nem edzésadat.');
+      return { sha: meta.sha, parsed };
+    };
+    const ghPut = async sha => {
+      const body = {
+        message: `Edzésadatok frissítése – ${new Date().toLocaleString('hu-HU')}`,
+        content: b64encode(JSON.stringify(dataPayload(), null, 2))
+      };
+      if (sha) body.sha = sha;
+      const res = await fetch(ghFileUrl(), { method: 'PUT', headers: ghHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
+      if (res.status === 409 || res.status === 422) { const e = new Error('conflict'); e.conflict = true; throw e; }
+      if (!res.ok) throw await ghError(res, 'feltöltés');
+      return (await res.json()).content.sha;
+    };
+
+    const applyRemote = parsed => {
+      workouts.value = parsed.workouts;
+      if (parsed.templates) templates.value = parsed.templates;
+      if (parsed.tags && parsed.tags.length) settings.tags = parsed.tags;
+    };
+    // Ütközéskor (itt is és a GitHubon is változott) nem dobunk el semmit: összefésülünk azonosító szerint, azonos elemnél a helyi nyer
+    const mergeRemote = parsed => {
+      const w = new Map(parsed.workouts.map(x => [x.id, x]));
+      workouts.value.forEach(x => w.set(x.id, x));
+      workouts.value = sortDesc([...w.values()]);
+      if (parsed.templates) {
+        const t = new Map(parsed.templates.map(x => [x.id, x]));
+        templates.value.forEach(x => t.set(x.id, x));
+        templates.value = [...t.values()];
+      }
+      if (parsed.tags) settings.tags = [...new Set([...settings.tags, ...parsed.tags])];
+    };
+    const markSynced = () => {
+      sync.lastSyncAt = Date.now();
+      syncState.value = 'ok';
+      settings.lastBackup = Date.now();       // a GitHub-mentés is mentésnek számít
+      settings.backupSnoozeUntil = null;
+    };
+
+    async function doSync({ silent = false, mode = 'sync' } = {}) {
+      syncState.value = 'busy';
+      syncError.value = '';
+      try {
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const remote = await ghGet();
+          if (mode === 'pull') {
+            if (!remote) throw new Error('A GitHubon még nincs mentett fájl.');
+            applyRemote(remote.parsed);
+            sync.lastSha = remote.sha; sync.lastHash = dataHash.value; markSynced();
+            if (!silent) showToast('Letöltve a GitHubról');
+            return;
+          }
+          let merged = false;
+          if (remote && remote.sha !== sync.lastSha) {
+            const localEmpty = !workouts.value.length && !templates.value.length;
+            if (!syncDirty.value || localEmpty) {
+              applyRemote(remote.parsed);
+              sync.lastSha = remote.sha; sync.lastHash = dataHash.value; markSynced();
+              if (!silent) showToast('Frissítve a GitHubról');
+              return;
+            }
+            mergeRemote(remote.parsed);
+            merged = true;
+          }
+          if (remote && !syncDirty.value) {
+            sync.lastSha = remote.sha; markSynced();
+            if (!silent) showToast('Minden naprakész');
+            return;
+          }
+          try {
+            const hashBefore = dataHash.value;
+            const sha = await ghPut(remote ? remote.sha : null);
+            sync.lastSha = sha; sync.lastHash = hashBefore; markSynced();
+            if (!silent || merged) showToast(merged ? 'Összefésültem a GitHubos és a helyi adatokat' : 'Feltöltve a GitHubra');
+            if (syncDirty.value) scheduleSync();       // feltöltés közben is változott valami
+            return;
+          } catch (e) {
+            if (e.conflict) continue;                   // közben máshonnan is mentettek – újrapróbáljuk
+            throw e;
+          }
+        }
+        throw new Error('Ütközés a GitHubon – próbáld újra.');
+      } catch (e) {
+        syncState.value = 'error';
+        syncError.value = (e instanceof TypeError) ? 'Nincs internet, vagy a GitHub nem érhető el.' : e.message;
+        if (!silent) showToast('Szinkron hiba: ' + syncError.value, 'error');
+      }
+    }
+    let syncPromise = null;
+    let syncTimer = null;
+    const syncNow = (opts = {}) => {
+      if (!syncConfigured.value || loadFailed.value) return Promise.resolve();
+      if (syncPromise) return syncPromise;
+      syncPromise = doSync(opts).finally(() => { syncPromise = null; });
+      return syncPromise;
+    };
+    function scheduleSync() {
+      clearTimeout(syncTimer);
+      syncTimer = setTimeout(() => syncNow({ silent: true }), 2500);
+    }
+    // helyi változás után automatikus feltöltés
+    watch(dataHash, () => {
+      if (loaded && sync.auto && syncConfigured.value && syncDirty.value) scheduleSync();
+    });
+    // indításkor, visszatéréskor és újra online állapotban frissítünk
+    const autoSync = () => { if (loaded && sync.auto && syncConfigured.value) syncNow({ silent: true }); };
+    onMounted(() => {
+      autoSync();
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') autoSync(); });
+      window.addEventListener('online', autoSync);
+    });
+
+    const connectSync = async () => {
+      if (!syncConfigured.value) { showToast('Töltsd ki mind a négy mezőt!', 'error'); return; }
+      sync.owner = sync.owner.trim(); sync.repo = sync.repo.trim(); sync.path = sync.path.trim(); sync.token = sync.token.trim();
+      if (sync.lastHash === null) sync.lastSha = null;   // új kapcsolat: az első szinkron összefésül
+      await syncNow();
+    };
+    const pullFromGitHub = async () => {
+      if (!confirm('Letöltöd a GitHubon lévő adatokat? Ez felülírja az ezen az eszközön lévő edzéseket.')) return;
+      await syncNow({ mode: 'pull' });
+    };
+    const disconnectSync = () => {
+      if (!confirm('Leválasztod a GitHubot? Az adatok itt és a GitHubon is megmaradnak, csak a szinkron áll le, és a token törlődik erről az eszközről.')) return;
+      Object.assign(sync, { token: '', lastSha: null, lastHash: null, lastSyncAt: null });
+      syncState.value = 'idle';
+      syncError.value = '';
+    };
+    // ha a repó/fájl/felhasználó megváltozik, a korábbi szinkronállapot már nem érvényes
+    watch(() => [sync.owner, sync.repo, sync.path], () => { sync.lastSha = null; sync.lastHash = null; });
+    const formatDateTime = ts => ts ? new Date(ts).toLocaleString('hu-HU', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
 
     // Böngésző "vissza" gomb a szerkesztőben ne zárja be csendben az appot
     window.addEventListener('beforeunload', e => {
@@ -686,6 +913,9 @@ createApp({
       filteredExerciseNames, hideAutocomplete, editorTags, lastPerformance, isLivePR, copyLastSets,
       startNewWorkout, startFromTemplate, editWorkout, saveWorkout, cancelEdit, deleteWorkout, toggleTag,
       addExercise, selectExercise, deleteExercise, moveExercise, addSet, deleteSet, addPart, deletePart,
+      isCollapsed, toggleCollapse, allCollapsed, toggleAllCollapsed, setsSummary,
+      // GitHub szinkron
+      sync, syncState, syncError, syncConfigured, syncDirty, syncNow, connectSync, pullFromGitHub, disconnectSync, formatDateTime,
       // stopper
       restEnd, restRemaining, restProgress, restPresets, startRest, stopRest, adjustRest, fmtClock,
       // sablonok, címkék

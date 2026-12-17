@@ -1,5 +1,5 @@
 // Verziószám: ha módosítod az appot, ezt léptesd (v4, v5...), hogy a régi cache törlődjön.
-const CACHE_NAME = 'workout-tracker-v3';
+const CACHE_NAME = 'workout-tracker-v4';
 
 const LOCAL_ASSETS = [
   './', './index.html', './app.js', './styles.css', './manifest.json', './icon.svg',
@@ -46,6 +46,9 @@ self.addEventListener('fetch', event => {
     })());
     return;
   }
+
+  // Csak a rögzített CDN-fájlt cache-eljük; minden mást (pl. GitHub API) a böngésző kezel, cache nélkül
+  if (!CDN_ASSETS.includes(req.url)) return;
 
   // CDN (rögzített verzió, nem változik): cache először
   event.respondWith((async () => {

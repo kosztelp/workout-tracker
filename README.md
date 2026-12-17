@@ -7,12 +7,25 @@ Egyszerű, offline is működő edzésnapló (PWA) Vue 3-mal és Tailwind CSS-se
 - **Legutóbbi eredmény** minden gyakorlatnál, egy kattintással átvehető
 - **Egyéni csúcsok (PR)** jelölése, élőben szerkesztés közben is
 - **Haladás grafikon** gyakorlatonként: becsült 1RM (Epley), max súly, volumen
-- **Pihenő stopper** hanggal és rezgéssel, automatikus indítással
+- **Pihenő stopper** hanggal és rezgéssel (kézzel indítható)
+- **Összecsukható gyakorlatok** a szerkesztőben
+- **GitHub szinkron**: az adatok egy privát repó JSON-fájljába mentődnek, több eszköz között szinkronban
 - **Edzéssablonok** és „megismétlés ma” gomb
 - **Keresés és szűrés** gyakorlatra, címkére
 - **Saját címkék** (hozzáadás, törlés, sorrend)
 - **Világos / sötét / rendszer szerinti téma**
 - Mentés (export) és visszatöltés (import) JSON-ba, mentés-emlékeztetővel
+
+## GitHub szinkron beállítása
+1. Hozz létre egy **privát** repót az adatoknak (pl. `workout-data`), README-vel.
+2. Készíts egy *fine-grained* tokent: https://github.com/settings/personal-access-tokens/new
+   - Repository access: **Only select repositories** → `workout-data`
+   - Repository permissions → **Contents: Read and write** (mást ne)
+3. Az appban: Beállítások → GitHub szinkron → töltsd ki (felhasználó, repó, `edzesek.json`, token) → **Szinkron most**.
+4. Minden eszközön ugyanígy. Az első szinkron összefésüli az eszközök edzéseit.
+
+A token csak az adott eszköz böngészőjében tárolódik, az exportba és a GitHubos fájlba nem kerül bele.
+Ne az app nyilvános repóját használd adattárolásra, mert ott bárki láthatná az edzéseidet.
 
 ## Fájlok
 | Fájl | Szerep |
