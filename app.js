@@ -928,6 +928,156 @@ createApp({
     watch(() => [sync.owner, sync.repo, sync.path], () => { sync.lastSha = null; sync.lastHash = null; });
     const formatDateTime = ts => ts ? new Date(ts).toLocaleString('hu-HU', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
 
+    // ================== Strava ==================
+    // Az app a szinkron mappájába (pl. workout-tracker/) egy kérésfájlt ír; a data repó GitHub Actionje
+    // ebből hozza létre a Strava-tevékenységet, és az eredményt egy állapotfájlba írja vissza.
+    const STRAVA_KEY = 'workout-tracker-strava';
+    const strava = reactive({ enabled: false, clientId: '', defaultTime: '18:00', queue: [], status: { results: {} }, checkedAt: null });
+    try { Object.assign(strava, JSON.parse(localStorage.getItem(STRAVA_KEY) || '{}')); } catch {}
+    if (!strava.status || typeof strava.status !== 'object') strava.status = { results: {} };
+    if (!strava.status.results) strava.status.results = {};
+    if (!Array.isArray(strava.queue)) strava.queue = [];
+    watch(strava, v => { try { localStorage.setItem(STRAVA_KEY, JSON.stringify(v)); } catch {} }, { deep: true });
+
+    const stravaBusy = ref(false);
+    const stravaSheet = ref(null);   // { workout, name, time, minutes }
+    const sidePath = name => {
+      const p = sync.path.trim().replace(/^\/+/, '');
+      const i = p.lastIndexOf('/');
+      return (i >= 0 ? p.slice(0, i + 1) : '') + name;
+    };
+    const ghPathUrl = path => `${ghBase()}/contents/${path.split('/').map(encodeURIComponent).join('/')}`;
+    const ghReadJson = async path => {
+      const res = await fetch(ghPathUrl(path), { headers: ghHeaders(), cache: 'no-store' });
+      if (res.status === 404) return null;
+      if (!res.ok) throw await ghError(res, 'Strava fájl');
+      const meta = await res.json();
+      try { return { sha: meta.sha, data: JSON.parse(b64decode(meta.content || '')) }; }
+      catch { return { sha: meta.sha, data: null }; }
+    };
+
+    const stravaInfo = w => {
+      const reqs = strava.queue.filter(q => q.workoutId === w.id);
+      if (!reqs.length) return null;
+      const res = strava.status.results || {};
+      const ok = reqs.find(q => res[q.id] && res[q.id].ok);
+      if (ok) return { state: 'sent', activityId: res[ok.id].activityId };
+      const last = reqs.reduce((a, b) => (a.requestedAt > b.requestedAt ? a : b));
+      const r = res[last.id];
+      if (!r) return { state: 'pending' };
+      return { state: 'error', error: r.error || 'Ismeretlen hiba' };
+    };
+    const stravaAuth = computed(() => strava.status.auth || null);
+
+    let stravaPoll = null;
+    const refreshStrava = async ({ silent = true } = {}) => {
+      if (!syncConfigured.value) { if (!silent) showToast('Előbb állítsd be a GitHub szinkront!', 'error'); return; }
+      try {
+        const [st, q] = await Promise.all([ghReadJson(sidePath('strava-status.json')), ghReadJson(sidePath('strava-queue.json'))]);
+        if (st && st.data) strava.status = { results: {}, ...st.data };
+        if (q && q.data && Array.isArray(q.data.requests)) {
+          const m = new Map(strava.queue.map(x => [x.id, x]));
+          q.data.requests.forEach(x => x && x.id && m.set(x.id, x));
+          strava.queue = [...m.values()].slice(-300);
+        }
+        strava.checkedAt = Date.now();
+        if (!silent) showToast('Strava-állapot frissítve.');
+      } catch (e) {
+        if (!silent) showToast('Strava: ' + ((e instanceof TypeError) ? 'nincs internet.' : e.message), 'error');
+      }
+    };
+    const hasPendingStrava = () => strava.queue.some(q => !(strava.status.results || {})[q.id]);
+    const startStravaPoll = () => {
+      clearInterval(stravaPoll);
+      let n = 0;
+      stravaPoll = setInterval(async () => {
+        n++;
+        if (document.visibilityState !== 'visible') return;
+        await refreshStrava();
+        if (!hasPendingStrava() || n >= 24) clearInterval(stravaPoll);   // max. ~4 perc
+      }, 10000);
+    };
+
+    const stravaDescription = w => {
+      const lines = w.exercises
+        .map(ex => { const s = setsSummary(ex); return s ? `${ex.name}: ${s}` : (ex.sets.length ? `${ex.name}: ${ex.sets.length} sorozat` : null); })
+        .filter(Boolean);
+      const vol = workoutVolume(w);
+      if (vol > 0) lines.push('', `Összesen: ${fmtNum(vol)} kg`);
+      return lines.join('\n');
+    };
+    const openStravaSheet = w => {
+      if (!syncConfigured.value) { showToast('A Stravára küldéshez előbb állítsd be a GitHub szinkront!', 'error'); return; }
+      const sets = w.exercises.reduce((s, ex) => s + ex.sets.length, 0);
+      const minutes = Math.min(150, Math.max(30, Math.round((sets * 4) / 5) * 5));
+      stravaSheet.value = {
+        workout: w,
+        name: w.tags.length ? `Súlyzós edzés – ${w.tags.join(', ')}` : 'Súlyzós edzés',
+        time: strava.defaultTime || '18:00',
+        minutes
+      };
+    };
+    const localIso = (date, time) => {
+      const d = new Date(`${date}T${time}:00`);
+      const off = -d.getTimezoneOffset();
+      const sign = off >= 0 ? '+' : '-';
+      const hh = String(Math.floor(Math.abs(off) / 60)).padStart(2, '0'), mm = String(Math.abs(off) % 60).padStart(2, '0');
+      return `${date}T${time}:00${sign}${hh}:${mm}`;
+    };
+    const sendToStrava = async () => {
+      const sh = stravaSheet.value;
+      if (!sh || stravaBusy.value) return;
+      const minutes = Math.round(Number(sh.minutes));
+      if (!/^\d{2}:\d{2}$/.test(sh.time || '')) { showToast('Adj meg kezdési időt!', 'error'); return; }
+      if (!(minutes >= 1 && minutes <= 600)) { showToast('Az időtartam 1 és 600 perc között legyen!', 'error'); return; }
+      const w = sh.workout;
+      const req = {
+        id: generateId(), workoutId: w.id,
+        name: (sh.name || '').trim() || 'Súlyzós edzés',
+        sport_type: 'WeightTraining',
+        start_date_local: localIso(w.date, sh.time),
+        elapsed_time: minutes * 60,
+        description: stravaDescription(w),
+        requestedAt: new Date().toISOString()
+      };
+      stravaBusy.value = true;
+      try {
+        const path = sidePath('strava-queue.json');
+        for (let attempt = 0; ; attempt++) {
+          const cur = await ghReadJson(path);
+          const list = (cur && cur.data && Array.isArray(cur.data.requests)) ? cur.data.requests : [];
+          const body = {
+            message: `Strava kérés – ${new Date().toLocaleString('hu-HU')}`,
+            content: b64encode(JSON.stringify({ requests: [...list, req].slice(-300) }, null, 1))
+          };
+          if (cur) body.sha = cur.sha;
+          const res = await fetch(ghPathUrl(path), { method: 'PUT', headers: ghHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
+          if (res.ok) break;
+          if ((res.status === 409 || res.status === 422) && attempt < 2) continue;   // közben más írt – újra
+          throw await ghError(res, 'Strava kérés');
+        }
+        strava.queue = [...strava.queue.filter(q => q.id !== req.id), req].slice(-300);
+        stravaSheet.value = null;
+        showToast('Elküldve – a Strava általában 1–2 percen belül frissül.');
+        startStravaPoll();
+      } catch (e) {
+        showToast('Strava: ' + ((e instanceof TypeError) ? 'nincs internet, próbáld később.' : e.message), 'error');
+      } finally {
+        stravaBusy.value = false;
+      }
+    };
+    const stravaAuthUrl = computed(() => {
+      const id = String(strava.clientId || '').trim();
+      if (!/^\d+$/.test(id)) return '';
+      return `https://www.strava.com/oauth/authorize?client_id=${id}&response_type=code&redirect_uri=${encodeURIComponent('http://localhost')}&approval_prompt=force&scope=activity:write`;
+    });
+    onMounted(() => {
+      if (strava.enabled && syncConfigured.value) { refreshStrava(); if (hasPendingStrava()) startStravaPoll(); }
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && strava.enabled && syncConfigured.value) refreshStrava();
+      });
+    });
+
     // Böngésző "vissza" gomb a szerkesztőben ne zárja be csendben az appot
     window.addEventListener('beforeunload', e => {
       if (view.value === 'edit' && isDirty.value) { e.preventDefault(); e.returnValue = ''; }
@@ -946,6 +1096,7 @@ createApp({
       addExercise, selectExercise, deleteExercise, moveExercise, addSet, deleteSet, addPart, deletePart,
       isCollapsed, toggleCollapse, allCollapsed, toggleAllCollapsed, setsSummary,
       // GitHub szinkron
+      strava, stravaBusy, stravaSheet, stravaInfo, stravaAuth, stravaAuthUrl, openStravaSheet, sendToStrava, refreshStrava,
       sync, tokenNotice, tokenDaysLeft, syncState, syncError, syncConfigured, syncDirty, syncNow, connectSync, pullFromGitHub, disconnectSync, formatDateTime,
       // stopper
       restEnd, restRemaining, restProgress, restPresets, startRest, stopRest, adjustRest, fmtClock,

@@ -46,3 +46,10 @@ npx @tailwindcss/cli -i tailwind.css -o styles.css --minify
 
 ## Frissítés után
 Ha módosítasz valamit, léptesd a `CACHE_NAME` verzióját a `sw.js` elején (pl. `v3` → `v4`), hogy a telepített app biztosan az új fájlokat töltse be.
+
+## Küldés Stravára
+
+Beállítások → Strava → „Küldés Stravára gomb”. Az edzéseknél megjelenik a gomb; csak akkor küld, ha megnyomod.
+Az app a `data` repó `workout-tracker/strava-queue.json` fájljába írja a kérést, és a `data` repó
+„Strava küldés” GitHub Actionje hozza létre a tevékenységet (Weight Training). A Strava titkos kulcsa
+csak a `data` repó Secrets beállításaiban van, az appba nem kerül. Beállítási lépések: az appban a Strava résznél.

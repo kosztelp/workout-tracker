@@ -208,6 +208,24 @@
                 </button>
               </li>
             </ul>
+            <div v-if="strava.enabled" class="mt-3 pt-2.5 border-t border-line flex items-center justify-between gap-2 text-xs">
+              <template v-if="stravaInfo(workout) && stravaInfo(workout).state === 'sent'">
+                <span class="font-bold text-accent-fg">✓ Stravára küldve</span>
+                <a v-if="stravaInfo(workout).activityId" :href="'https://www.strava.com/activities/' + stravaInfo(workout).activityId" target="_blank" rel="noopener" class="font-bold underline text-muted hover:text-fg">Megnyitás</a>
+              </template>
+              <template v-else-if="stravaInfo(workout) && stravaInfo(workout).state === 'pending'">
+                <span class="text-muted animate-pulse">Küldés folyamatban…</span>
+                <button @click="refreshStrava({ silent: false })" class="font-bold underline text-muted hover:text-fg">Frissítés</button>
+              </template>
+              <template v-else-if="stravaInfo(workout) && stravaInfo(workout).state === 'error'">
+                <span class="text-danger min-w-0 truncate" :title="stravaInfo(workout).error">{{ stravaInfo(workout).error }}</span>
+                <button @click="openStravaSheet(workout)" class="shrink-0 font-bold underline text-fg">Újra</button>
+              </template>
+              <template v-else>
+                <span class="text-faint">Strava</span>
+                <button @click="openStravaSheet(workout)" class="px-3 py-1.5 rounded-lg bg-surface-2 border border-line font-bold hover:border-accent/50">Küldés Stravára</button>
+              </template>
+            </div>
           </article>
         </div>
 
@@ -409,6 +427,53 @@
                 <li>Minden eszközön (telefon, gép) add meg ugyanezt, és nyomd meg a „Szinkron most” gombot. Az első szinkron összefésüli a két eszköz edzéseit.</li>
               </ol>
             </details>
+          </div>
+        </section>
+
+        <!-- Strava -->
+        <section>
+          <h3 class="text-xs uppercase tracking-wider font-bold text-muted mb-2">Strava</h3>
+          <div class="card rounded-2xl p-4 space-y-3">
+            <label class="flex items-center justify-between gap-3">
+              <span>
+                <span class="text-sm font-semibold block">Küldés Stravára gomb</span>
+                <span class="text-xs text-muted">Az edzéseknél megjelenik egy gomb; csak akkor küld, ha megnyomod</span>
+              </span>
+              <input type="checkbox" v-model="strava.enabled" class="w-5 h-5 accent-lime-500">
+            </label>
+            <template v-if="strava.enabled">
+              <p v-if="!syncConfigured" class="text-xs text-danger">A Stravára küldéshez előbb a fenti GitHub szinkront kell beállítani.</p>
+              <div class="grid grid-cols-2 gap-2">
+                <label class="block">
+                  <span class="text-[11px] uppercase tracking-wider font-bold text-faint">Strava Client ID</span>
+                  <input type="text" inputmode="numeric" v-model="strava.clientId" placeholder="pl. 123456" autocomplete="off" class="field w-full mt-1 px-3 py-2 rounded-xl text-base">
+                </label>
+                <label class="block">
+                  <span class="text-[11px] uppercase tracking-wider font-bold text-faint">Alap kezdési idő</span>
+                  <input type="time" v-model="strava.defaultTime" class="field w-full mt-1 px-3 py-2 rounded-xl text-base">
+                </label>
+              </div>
+              <div class="text-xs rounded-xl px-3 py-2 border"
+                   :class="stravaAuth && stravaAuth.ok === false ? 'border-danger/40 bg-danger/10 text-danger' : 'border-line bg-surface-2 text-muted'">
+                <template v-if="stravaAuth && stravaAuth.ok">Strava kapcsolat rendben<template v-if="stravaAuth.athlete"> ({{ stravaAuth.athlete }})</template>.</template>
+                <template v-else-if="stravaAuth">{{ stravaAuth.error }}</template>
+                <template v-else>Még nincs visszajelzés a Strava-küldőtől. Végezd el az alábbi beállítást.</template>
+                <span v-if="strava.checkedAt" class="block text-faint mt-0.5">Ellenőrizve: {{ formatDateTime(strava.checkedAt) }}</span>
+              </div>
+              <button @click="refreshStrava({ silent: false })" :disabled="!syncConfigured" class="w-full py-2.5 rounded-xl bg-surface-2 border border-line font-bold text-sm disabled:opacity-40">Állapot frissítése</button>
+              <details class="text-xs text-muted">
+                <summary class="font-bold text-fg cursor-pointer">Hogyan állítsam be? (egyszer kell)</summary>
+                <ol class="list-decimal pl-5 mt-2 space-y-1.5">
+                  <li>Nyisd meg: <a href="https://www.strava.com/settings/api" target="_blank" rel="noopener" class="text-accent-fg underline">strava.com/settings/api</a>, és hozz létre egy alkalmazást. Az „Authorization Callback Domain” legyen: <span class="num text-fg">localhost</span>.</li>
+                  <li>A <span class="num">data</span> repóban: Settings → Secrets and variables → Actions → <b class="text-fg">New repository secret</b>. Két titok kell: <span class="num text-fg">STRAVA_CLIENT_ID</span> és <span class="num text-fg">STRAVA_CLIENT_SECRET</span> (a Strava oldaláról).</li>
+                  <li>Írd be fent a Client ID-t, majd nyisd meg az
+                    <a v-if="stravaAuthUrl" :href="stravaAuthUrl" target="_blank" rel="noopener" class="text-accent-fg underline font-bold">engedélyező oldalt</a><template v-else>engedélyező oldalt (a Client ID után itt lesz a link)</template>,
+                    és engedélyezd. Utána a böngésző egy nem betöltődő <span class="num">localhost</span> címre ugrik: <b class="text-fg">másold ki a teljes címet</b>.</li>
+                  <li>A <span class="num">data</span> repóban: Actions → <b class="text-fg">Strava küldés</b> → Run workflow → illeszd be a címet a „code” mezőbe → Run workflow. Ezt rögtön tedd meg, a kód rövid ideig érvényes.</li>
+                  <li>Egy perc múlva nyomd meg itt az „Állapot frissítése” gombot: ha „Strava kapcsolat rendben”, kész.</li>
+                </ol>
+              </details>
+            </template>
           </div>
         </section>
 
@@ -692,6 +757,33 @@
             </button>
           </div>
           <button @click="showTemplatePicker = false" class="w-full mt-3 py-3 rounded-2xl text-muted font-bold">Mégse</button>
+        </div>
+      </div>
+    </transition>
+
+    <transition name="sheet">
+      <div v-if="stravaSheet" class="fixed inset-0 z-50 bg-black/50 flex items-end justify-center" @click.self="stravaSheet = null">
+        <div class="w-full max-w-md bg-surface rounded-t-3xl border-t border-line p-4 safe-bottom pop space-y-3">
+          <div class="mx-auto w-10 h-1 rounded-full bg-line"></div>
+          <h3 class="text-lg font-extrabold">Küldés Stravára</h3>
+          <p class="text-xs text-muted"><span class="capitalize">{{ formatWeekday(stravaSheet.workout.date) }}</span>, {{ formatDate(stravaSheet.workout.date) }} · súlyzós edzés</p>
+          <label class="block">
+            <span class="text-[11px] uppercase tracking-wider font-bold text-faint">Cím</span>
+            <input type="text" v-model="stravaSheet.name" class="field w-full mt-1 px-3 py-2 rounded-xl text-base">
+          </label>
+          <div class="grid grid-cols-2 gap-2">
+            <label class="block">
+              <span class="text-[11px] uppercase tracking-wider font-bold text-faint">Kezdés</span>
+              <input type="time" v-model="stravaSheet.time" class="field w-full mt-1 px-3 py-2 rounded-xl text-base">
+            </label>
+            <label class="block">
+              <span class="text-[11px] uppercase tracking-wider font-bold text-faint">Időtartam (perc)</span>
+              <input type="number" inputmode="numeric" min="1" max="600" v-model="stravaSheet.minutes" class="field w-full mt-1 px-3 py-2 rounded-xl text-base num">
+            </label>
+          </div>
+          <p class="text-[11px] text-faint">A gyakorlatok és sorozatok a tevékenység leírásába kerülnek.</p>
+          <button @click="sendToStrava" :disabled="stravaBusy" class="w-full py-3 rounded-2xl bg-accent text-accent-ink font-extrabold disabled:opacity-40">{{ stravaBusy ? 'Küldés…' : 'Küldés' }}</button>
+          <button @click="stravaSheet = null" class="w-full py-2 rounded-2xl text-muted font-bold">Mégse</button>
         </div>
       </div>
     </transition>
