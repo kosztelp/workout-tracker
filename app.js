@@ -715,8 +715,16 @@ createApp({
 
     // ================== GitHub szinkron ==================
     // Az adatok egy (lehetőleg PRIVÁT) GitHub-repó egy JSON-fájljába mentődnek a GitHub API-n keresztül.
-    const sync = reactive({ owner: '', repo: '', path: 'edzesek.json', token: '', auto: true, lastSha: null, lastHash: null, lastSyncAt: null });
+    const SYNC_DEFAULTS = { owner: 'kosztelp', repo: 'adat', path: 'workout-tracker/edzesek.json' };
+    const sync = reactive({ ...SYNC_DEFAULTS, token: '', auto: true, lastSha: null, lastHash: null, lastSyncAt: null });
     try { Object.assign(sync, JSON.parse(localStorage.getItem(SYNC_KEY) || '{}')); } catch { /* nincs mentett beállítás */ }
+    // Ha még nincs bekötve (nincs token), a régi üres/alapértelmezett mezőket a közös „adat” repóra állítjuk.
+    if (!sync.token) {
+      if (!sync.owner) sync.owner = SYNC_DEFAULTS.owner;
+      if (!sync.repo) sync.repo = SYNC_DEFAULTS.repo;
+      if (!sync.path || sync.path === 'edzesek.json') sync.path = SYNC_DEFAULTS.path;
+    }
+    try { localStorage.setItem(SYNC_KEY, JSON.stringify(sync)); } catch {}
     watch(sync, v => { try { localStorage.setItem(SYNC_KEY, JSON.stringify(v)); } catch {} }, { deep: true });
 
     const syncState = ref('idle');     // 'idle' | 'busy' | 'ok' | 'error'

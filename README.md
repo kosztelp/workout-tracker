@@ -17,11 +17,11 @@ Egyszerű, offline is működő edzésnapló (PWA) Vue 3-mal és Tailwind CSS-se
 - Mentés (export) és visszatöltés (import) JSON-ba, mentés-emlékeztetővel
 
 ## GitHub szinkron beállítása
-1. Hozz létre egy **privát** repót az adatoknak (pl. `workout-data`), README-vel.
+1. Hozz létre egy **privát** repót az adatoknak (nálam: `adat`, minden app egy saját mappába ment), README-vel.
 2. Készíts egy *fine-grained* tokent: https://github.com/settings/personal-access-tokens/new
-   - Repository access: **Only select repositories** → `workout-data`
+   - Repository access: **Only select repositories** → `adat`
    - Repository permissions → **Contents: Read and write** (mást ne)
-3. Az appban: Beállítások → GitHub szinkron → töltsd ki (felhasználó, repó, `edzesek.json`, token) → **Szinkron most**.
+3. Az appban: Beállítások → GitHub szinkron → töltsd ki (alapból: `kosztelp` / `adat` / `workout-tracker/edzesek.json` – csak a tokent kell beírni) → **Szinkron most**.
 4. Minden eszközön ugyanígy. Az első szinkron összefésüli az eszközök edzéseit.
 
 A token csak az adott eszköz böngészőjében tárolódik, az exportba és a GitHubos fájlba nem kerül bele.

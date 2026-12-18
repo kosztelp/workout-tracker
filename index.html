@@ -340,7 +340,7 @@
           <div class="card rounded-2xl p-4 space-y-3">
             <p class="text-xs text-muted">
               Az edzéseid egy GitHub-repó JSON-fájljába mentődnek, így több eszközön (telefon, gép) is ugyanaz az adat lesz, és nem vesznek el.
-              Használj <b class="text-fg">külön, privát repót</b> (pl. <span class="num">workout-data</span>), ne az app nyilvános repóját!
+              Használj <b class="text-fg">külön, privát repót</b> (<span class="num">adat</span>), ne az app nyilvános repóját!
             </p>
             <div class="grid grid-cols-2 gap-2">
               <label class="block">
@@ -349,12 +349,12 @@
               </label>
               <label class="block">
                 <span class="text-[11px] uppercase tracking-wider font-bold text-faint">Repó</span>
-                <input type="text" v-model="sync.repo" placeholder="pl. workout-data" autocomplete="off" autocapitalize="off" spellcheck="false" class="field w-full mt-1 px-3 py-2 rounded-xl text-base">
+                <input type="text" v-model="sync.repo" placeholder="adat" autocomplete="off" autocapitalize="off" spellcheck="false" class="field w-full mt-1 px-3 py-2 rounded-xl text-base">
               </label>
             </div>
             <label class="block">
               <span class="text-[11px] uppercase tracking-wider font-bold text-faint">Fájl a repóban</span>
-              <input type="text" v-model="sync.path" placeholder="edzesek.json" autocomplete="off" autocapitalize="off" spellcheck="false" class="field w-full mt-1 px-3 py-2 rounded-xl text-base">
+              <input type="text" v-model="sync.path" placeholder="workout-tracker/edzesek.json" autocomplete="off" autocapitalize="off" spellcheck="false" class="field w-full mt-1 px-3 py-2 rounded-xl text-base">
             </label>
             <label class="block">
               <span class="text-[11px] uppercase tracking-wider font-bold text-faint">Token</span>
@@ -388,9 +388,9 @@
             <details class="text-xs text-muted">
               <summary class="font-bold text-fg cursor-pointer">Hogyan állítsam be?</summary>
               <ol class="list-decimal pl-5 mt-2 space-y-1.5">
-                <li>GitHubon hozz létre egy új <b class="text-fg">privát</b> repót, pl. <span class="num">workout-data</span> (a „Add a README” legyen bepipálva).</li>
+                <li>GitHubon hozz létre egy új <b class="text-fg">privát</b> repót, pl. <span class="num">adat</span> (a „Add a README” legyen bepipálva).</li>
                 <li>Nyisd meg: <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener" class="text-accent-fg underline">github.com/settings/personal-access-tokens/new</a></li>
-                <li>„Repository access”: <b class="text-fg">Only select repositories</b> → válaszd ki a <span class="num">workout-data</span> repót.</li>
+                <li>„Repository access”: <b class="text-fg">Only select repositories</b> → válaszd ki az <span class="num">adat</span> repót.</li>
                 <li>„Permissions → Repository permissions → <b class="text-fg">Contents</b>”: Read and write. Mást ne adj meg.</li>
                 <li>Lejáratnak válassz pl. 1 évet, hozd létre, és másold be ide a tokent.</li>
                 <li>Minden eszközön (telefon, gép) add meg ugyanezt, és nyomd meg a „Szinkron most” gombot. Az első szinkron összefésüli a két eszköz edzéseit.</li>

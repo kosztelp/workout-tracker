@@ -1,5 +1,5 @@
 // Verziószám: ha módosítod az appot, ezt léptesd (v4, v5...), hogy a régi cache törlődjön.
-const CACHE_NAME = 'workout-tracker-v4';
+const CACHE_NAME = 'workout-tracker-v5';
 
 const LOCAL_ASSETS = [
   './', './index.html', './app.js', './styles.css', './manifest.json', './icon.svg',
