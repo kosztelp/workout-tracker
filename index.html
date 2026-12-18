@@ -74,6 +74,14 @@
 
     <main class="flex-1 px-4 pt-4">
 
+      <!-- Token lejárat -->
+      <div v-if="tokenNotice && view !== 'edit'" class="mb-4 rounded-2xl border p-3 text-sm"
+           :class="tokenNotice.level === 'expired' ? 'border-danger/40 bg-danger/10' : 'border-gold/40 bg-gold/10'">
+        <b :class="tokenNotice.level === 'expired' ? 'text-danger' : 'text-gold'">{{ tokenNotice.level === 'expired' ? 'Új token kell.' : 'Hamarosan új token kell.' }}</b>
+        {{ tokenNotice.text }}
+        <button v-if="view !== 'settings'" @click="view = 'settings'" class="block mt-2 font-bold underline">Beállítások megnyitása</button>
+      </div>
+
       <!-- Sérült adatok figyelmeztetés -->
       <div v-if="loadFailed" class="mb-4 rounded-2xl border border-danger/40 bg-danger/10 p-3 text-sm">
         <b class="text-danger">A mentett adatok nem olvashatók.</b>
@@ -360,6 +368,11 @@
               <span class="text-[11px] uppercase tracking-wider font-bold text-faint">Token</span>
               <input type="password" v-model="sync.token" placeholder="github_pat_…" autocomplete="off" autocapitalize="off" spellcheck="false" class="field w-full mt-1 px-3 py-2 rounded-xl text-base">
               <span class="block text-[11px] text-faint mt-1">Csak ezen az eszközön tárolódik, az exportba nem kerül bele.</span>
+            </label>
+            <label v-if="sync.token" class="block">
+              <span class="text-[11px] uppercase tracking-wider font-bold text-faint">Token lejár</span>
+              <input type="date" v-model="sync.tokenExpires" class="field w-full mt-1 px-3 py-2 rounded-xl text-base">
+              <span class="block text-[11px] text-faint mt-1">Új token beillesztésekor 180 nap szerepel itt; írd át, ha a GitHubon mást választottál. A lejárat előtt 14 nappal figyelmeztet az app.</span>
             </label>
             <label class="flex items-center justify-between gap-3">
               <span>

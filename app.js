@@ -716,7 +716,7 @@ createApp({
     // ================== GitHub szinkron ==================
     // Az adatok egy (lehetőleg PRIVÁT) GitHub-repó egy JSON-fájljába mentődnek a GitHub API-n keresztül.
     const SYNC_DEFAULTS = { owner: 'kosztelp', repo: 'data', path: 'workout-tracker/edzesek.json' };
-    const sync = reactive({ ...SYNC_DEFAULTS, token: '', auto: true, lastSha: null, lastHash: null, lastSyncAt: null });
+    const sync = reactive({ ...SYNC_DEFAULTS, token: '', auto: true, lastSha: null, lastHash: null, lastSyncAt: null, tokenExpires: '' });
     try { Object.assign(sync, JSON.parse(localStorage.getItem(SYNC_KEY) || '{}')); } catch { /* nincs mentett beállítás */ }
     // Ha még nincs bekötve (nincs token), a régi üres/alapértelmezett mezőket a közös „data” repóra állítjuk.
     if (!sync.token) {
@@ -727,6 +727,26 @@ createApp({
     try { localStorage.setItem(SYNC_KEY, JSON.stringify(sync)); } catch {}
     watch(sync, v => { try { localStorage.setItem(SYNC_KEY, JSON.stringify(v)); } catch {} }, { deep: true });
 
+    // Token lejárat: a GitHub nem mondja meg megbízhatóan a böngészőnek, ezért a dátumot mi tároljuk (új token beillesztésekor +180 nap, átírható).
+    const isoDay = d => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+    watch(() => sync.token, (n, o) => {
+      if (n && n !== o) sync.tokenExpires = isoDay(Date.now() + 180 * 86400000);
+      if (!n) sync.tokenExpires = '';
+    });
+    const syncAuthFailed = ref(false);
+    const tokenDaysLeft = computed(() => {
+      if (!sync.token || !sync.tokenExpires) return null;
+      const end = new Date(sync.tokenExpires + 'T23:59:59');
+      return Math.floor((end - Date.now()) / 86400000);
+    });
+    const tokenNotice = computed(() => {
+      if (!sync.token) return null;
+      if (syncAuthFailed.value || (tokenDaysLeft.value !== null && tokenDaysLeft.value < 0))
+        return { level: 'expired', text: 'A GitHub-token lejárt vagy érvénytelen, ezért a szinkron áll. Az adataid itt a telefonon és a GitHubon is megvannak. Hozz létre új tokent, és írd be a Beállításokban.' };
+      if (tokenDaysLeft.value !== null && tokenDaysLeft.value <= 14)
+        return { level: 'soon', text: `A GitHub-token ${tokenDaysLeft.value <= 0 ? 'ma' : tokenDaysLeft.value + ' nap múlva'} lejár. Hozz létre újat, és írd be a Beállításokban.` };
+      return null;
+    });
     const syncState = ref('idle');     // 'idle' | 'busy' | 'ok' | 'error'
     const syncError = ref('');
     const syncConfigured = computed(() => !!(sync.owner.trim() && sync.repo.trim() && sync.path.trim() && sync.token.trim()));
@@ -807,6 +827,7 @@ createApp({
     };
     const markSynced = () => {
       sync.lastSyncAt = Date.now();
+      syncAuthFailed.value = false;
       syncState.value = 'ok';
       settings.lastBackup = Date.now();       // a GitHub-mentés is mentésnek számít
       settings.backupSnoozeUntil = null;
@@ -857,6 +878,7 @@ createApp({
         throw new Error('Ütközés a GitHubon – próbáld újra.');
       } catch (e) {
         syncState.value = 'error';
+        syncAuthFailed.value = e.status === 401;
         syncError.value = (e instanceof TypeError) ? 'Nincs internet, vagy a GitHub nem érhető el.' : e.message;
         if (!silent) showToast('Szinkron hiba: ' + syncError.value, 'error');
       }
@@ -900,6 +922,7 @@ createApp({
       Object.assign(sync, { token: '', lastSha: null, lastHash: null, lastSyncAt: null });
       syncState.value = 'idle';
       syncError.value = '';
+      syncAuthFailed.value = false;
     };
     // ha a repó/fájl/felhasználó megváltozik, a korábbi szinkronállapot már nem érvényes
     watch(() => [sync.owner, sync.repo, sync.path], () => { sync.lastSha = null; sync.lastHash = null; });
@@ -923,7 +946,7 @@ createApp({
       addExercise, selectExercise, deleteExercise, moveExercise, addSet, deleteSet, addPart, deletePart,
       isCollapsed, toggleCollapse, allCollapsed, toggleAllCollapsed, setsSummary,
       // GitHub szinkron
-      sync, syncState, syncError, syncConfigured, syncDirty, syncNow, connectSync, pullFromGitHub, disconnectSync, formatDateTime,
+      sync, tokenNotice, tokenDaysLeft, syncState, syncError, syncConfigured, syncDirty, syncNow, connectSync, pullFromGitHub, disconnectSync, formatDateTime,
       // stopper
       restEnd, restRemaining, restProgress, restPresets, startRest, stopRest, adjustRest, fmtClock,
       // sablonok, címkék
